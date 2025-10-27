@@ -1,0 +1,263 @@
+{
+  "name": "BOSS Grant Alert Parser",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 50,
+        "filters": {
+          "from": "googlealerts-noreply@google.com",
+          "isUnread": true
+        },
+        "options": {
+          "markAsRead": true
+        }
+      },
+      "name": "Gmail - Get Alerts",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 1,
+      "position": [450, 300],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1",
+          "name": "Gmail OAuth2 account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.from }}",
+              "operation": "contains",
+              "value2": "googlealerts-noreply@google.com"
+            }
+          ]
+        }
+      },
+      "name": "Filter - Google Alerts Only",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// PASTE CODE FROM google-alert-parser.js HERE\n// Helper function to decode base64\nfunction decodeBase64(data) {\n  try {\n    return Buffer.from(data, 'base64').toString('utf-8');\n  } catch (error) {\n    console.error('Error decoding base64:', error);\n    return '';\n  }\n}\n\n// Helper function to extract email body from Gmail payload\nfunction extractEmailBody(payload) {\n  let body = '';\n\n  if (payload.body && payload.body.data) {\n    body = decodeBase64(payload.body.data);\n    return body;\n  }\n\n  if (payload.parts && Array.isArray(payload.parts)) {\n    for (const part of payload.parts) {\n      if (part.mimeType === 'text/html' && part.body && part.body.data) {\n        body = decodeBase64(part.body.data);\n        return body;\n      }\n\n      if (part.mimeType === 'text/plain' && part.body && part.body.data && !body) {\n        body = decodeBase64(part.body.data);\n      }\n\n      if (part.parts && Array.isArray(part.parts)) {\n        const nestedBody = extractEmailBody(part);\n        if (nestedBody) {\n          return nestedBody;\n        }\n      }\n    }\n  }\n\n  return body;\n}\n\n// Helper function to extract URLs from HTML or plain text\nfunction extractUrls(content) {\n  const urls = [];\n\n  const htmlLinkRegex = /<a[^>]+href=[\"']([^\"']+)[\"'][^>]*>/gi;\n  let match;\n  while ((match = htmlLinkRegex.exec(content)) !== null) {\n    urls.push(match[1]);\n  }\n\n  const plainUrlRegex = /https?:\\/\\/[^\\s<>\"]+/gi;\n  const plainMatches = content.match(plainUrlRegex);\n  if (plainMatches) {\n    urls.push(...plainMatches);\n  }\n\n  return urls;\n}\n\n// Helper function to filter out Google tracking URLs\nfunction filterValidGrantUrl(urls) {\n  const excludedDomains = [\n    'google.com',\n    'feedburner.com',\n    'feedproxy.google.com',\n    'googlealerts',\n    'accounts.google.com'\n  ];\n\n  for (const url of urls) {\n    const isExcluded = excludedDomains.some(domain => url.toLowerCase().includes(domain));\n    if (!isExcluded && url.startsWith('http')) {\n      return url;\n    }\n  }\n\n  return null;\n}\n\n// Helper function to extract grant title from email\nfunction extractGrantTitle(content, subject) {\n  const titlePatterns = [\n    /<b>([^<]+)<\\/b>/i,\n    /<strong>([^<]+)<\\/strong>/i,\n    /<h[1-6][^>]*>([^<]+)<\\/h[1-6]>/i,\n  ];\n\n  for (const pattern of titlePatterns) {\n    const match = content.match(pattern);\n    if (match && match[1]) {\n      const title = match[1].trim();\n      if (title.length > 10 && !title.toLowerCase().includes('google alert')) {\n        return title;\n      }\n    }\n  }\n\n  const lines = content.split('\\n');\n  for (let i = 0; i < Math.min(lines.length, 20); i++) {\n    const line = lines[i].replace(/<[^>]+>/g, '').trim();\n    if (line.length > 10 &&\n        !line.toLowerCase().includes('google alert') &&\n        !line.toLowerCase().includes('unsubscribe') &&\n        !line.toLowerCase().includes('http')) {\n      return line;\n    }\n  }\n\n  if (subject && subject.includes('Google Alert')) {\n    return subject.replace(/Google Alert[:\\-\\s]*/i, '').trim();\n  }\n\n  return 'Grant Opportunity';\n}\n\n// Helper function to clean up URLs\nfunction cleanUrl(url) {\n  try {\n    const urlObj = new URL(url);\n    const trackingParams = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];\n    trackingParams.forEach(param => urlObj.searchParams.delete(param));\n    return urlObj.toString();\n  } catch (error) {\n    return url;\n  }\n}\n\n// Main processing logic\nconst items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  try {\n    const data = item.json;\n    const emailBody = extractEmailBody(data.payload || data);\n\n    if (!emailBody) {\n      console.log('No email body found, skipping item');\n      continue;\n    }\n\n    const urls = extractUrls(emailBody);\n    const grantUrl = filterValidGrantUrl(urls);\n\n    if (!grantUrl) {\n      console.log('No valid grant URL found, skipping item');\n      continue;\n    }\n\n    const grantTitle = extractGrantTitle(emailBody, data.subject || '');\n    const cleanedUrl = cleanUrl(grantUrl);\n\n    const now = new Date();\n    const dateFound = `${(now.getMonth() + 1).toString().padStart(2, '0')}/${now.getDate().toString().padStart(2, '0')}/${now.getFullYear()}`;\n\n    results.push({\n      json: {\n        'Date Found': dateFound,\n        'Grant Name': grantTitle,\n        'Funder': 'Google Alert',\n        'URL': cleanedUrl,\n        'Status': 'New'\n      }\n    });\n\n  } catch (error) {\n    console.error('Error processing item:', error);\n    continue;\n  }\n}\n\nreturn results.length > 0 ? results : [];"
+      },
+      "name": "Code - Parse Grant Info",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID_HERE",
+          "mode": "list",
+          "cachedResultName": "BOSS Grant Tracker"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "list",
+          "cachedResultName": "Sheet1"
+        },
+        "lookupColumn": "URL",
+        "lookupValue": "={{ $json.URL }}",
+        "options": {}
+      },
+      "name": "Google Sheets - Check Duplicate",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1050, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "2",
+          "name": "Google Sheets OAuth2 account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.URL }}",
+              "operation": "isEmpty"
+            }
+          ]
+        }
+      },
+      "name": "IF - Is New Grant",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID_HERE",
+          "mode": "list",
+          "cachedResultName": "BOSS Grant Tracker"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "list",
+          "cachedResultName": "Sheet1"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date Found": "={{ $json[\"Date Found\"] }}",
+            "Grant Name": "={{ $json[\"Grant Name\"] }}",
+            "Funder": "={{ $json.Funder }}",
+            "URL": "={{ $json.URL }}",
+            "Status": "={{ $json.Status }}"
+          }
+        },
+        "options": {}
+      },
+      "name": "Google Sheets - Add Grant",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1450, 200],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "2",
+          "name": "Google Sheets OAuth2 account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "YOUR_EMAIL_HERE@example.com",
+        "subject": "=New Grant Found: {{ $json[\"Grant Name\"] }}",
+        "emailType": "html",
+        "message": "=<h2>New Grant Opportunity Added</h2>\n<p>A new grant opportunity has been found and added to the BOSS Grant Tracker:</p>\n<ul>\n  <li><strong>Grant Name:</strong> {{ $json[\"Grant Name\"] }}</li>\n  <li><strong>Date Found:</strong> {{ $json[\"Date Found\"] }}</li>\n  <li><strong>URL:</strong> <a href=\"{{ $json.URL }}\">{{ $json.URL }}</a></li>\n  <li><strong>Status:</strong> {{ $json.Status }}</li>\n</ul>\n<p>Please review and update the tracker accordingly.</p>",
+        "options": {}
+      },
+      "name": "Gmail - Send Notification",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 1,
+      "position": [1650, 200],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1",
+          "name": "Gmail OAuth2 account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Gmail - Get Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail - Get Alerts": {
+      "main": [
+        [
+          {
+            "node": "Filter - Google Alerts Only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter - Google Alerts Only": {
+      "main": [
+        [
+          {
+            "node": "Code - Parse Grant Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Parse Grant Info": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Check Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Check Duplicate": {
+      "main": [
+        [
+          {
+            "node": "IF - Is New Grant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Is New Grant": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Add Grant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Add Grant": {
+      "main": [
+        [
+          {
+            "node": "Gmail - Send Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2025-10-27T00:00:00.000Z",
+  "versionId": "1"
+}
