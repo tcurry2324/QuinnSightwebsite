@@ -1,0 +1,143 @@
+BOSS PROGRAMS - GRANT TRACKER
+Quick Start (15 Minutes)
+================================
+
+STEP 1: Install Python
+----------------------
+Mac/Linux: Already installed (check with: python3 --version)
+Windows: Download from python.org/downloads
+
+
+STEP 2: Install Dependencies
+----------------------------
+cd standalone-grant-tracker
+pip install -r requirements.txt
+
+
+STEP 3: Get Google Cloud Credentials
+------------------------------------
+A. Go to: console.cloud.google.com
+B. Create new project: "BOSS Grant Tracker"
+C. Enable APIs:
+   - Gmail API
+   - Google Sheets API
+D. Create OAuth credentials (Desktop app)
+E. Download 2 JSON files:
+   - Rename to: gmail_credentials.json
+   - Rename to: sheets_credentials.json
+F. Place in: ~/.credentials/ folder
+
+mkdir ~/.credentials
+mv gmail_credentials.json ~/.credentials/
+mv sheets_credentials.json ~/.credentials/
+
+
+STEP 4: Configure Script
+------------------------
+Edit grant_tracker.py, find CONFIG section:
+
+CONFIG = {
+    'spreadsheet_id': 'GET_FROM_GOOGLE_SHEET_URL',
+    'notification_emails': ['your@email.com'],
+}
+
+Your Google Sheet URL:
+https://docs.google.com/spreadsheets/d/1abc123XYZ456/edit
+                                      ^^^^^^^^^^^^
+                                    Copy this part
+
+
+STEP 5: Set Up Google Sheet
+---------------------------
+Open "BOSS Grant Tracker" in Google Sheets
+First row must have these headers:
+
+| Date Found | Grant Name | Funder | URL | Status |
+
+
+STEP 6: Run Script
+------------------
+python3 grant_tracker.py
+
+First run:
+- Browser opens → Sign in to Google
+- Click "Allow" for Gmail
+- Browser opens again → Click "Allow" for Sheets
+- Script runs!
+
+Future runs:
+- No browser needed
+- Runs automatically
+
+
+STEP 7: Automate (Optional)
+---------------------------
+Mac/Linux - Add to crontab:
+crontab -e
+Add: */5 * * * * /usr/bin/python3 /path/to/grant_tracker.py
+
+Windows - Use Task Scheduler:
+1. Open Task Scheduler
+2. Create Basic Task
+3. Set to run python.exe with grant_tracker.py
+4. Set to repeat every 5 minutes
+
+See SCHEDULING.md for detailed instructions.
+
+
+THAT'S IT!
+==========
+Script will now:
+✓ Check Gmail every 5 minutes
+✓ Find new grant opportunities
+✓ Add to Google Sheet
+✓ Send email notifications
+✓ Mark emails as read
+
+
+TROUBLESHOOTING
+===============
+"Credentials not found"
+→ Ensure files are in ~/.credentials/
+
+"Access denied"
+→ Delete token files and re-run:
+  rm ~/.credentials/*_token.pickle
+
+"No emails fetched"
+→ Check Google Alerts are sending to quinnsight23@gmail.com
+
+"Nothing added to sheet"
+→ Verify spreadsheet_id in CONFIG
+
+Full help: See SETUP.md
+
+
+ADVANTAGES OVER N8N
+===================
+✓ Completely FREE (no hosting costs)
+✓ Simple (one Python file)
+✓ Run anywhere (computer, Raspberry Pi, cloud)
+✓ Easy to debug (add print statements)
+✓ Full control (modify any logic)
+✓ No third-party dependencies
+
+
+COST COMPARISON
+===============
+This Script: $0/month
+n8n Cloud:   $20-50/month
+Annual Save: $240-600
+
+
+SUPPORT
+=======
+Read:    SETUP.md for detailed guide
+         SCHEDULING.md for automation options
+Contact: quinnsight23@gmail.com
+
+
+===================
+Ready? Run it now!
+===================
+python3 grant_tracker.py
